@@ -7,3 +7,6 @@ links.json
 
 # private experiments and load tests (scripts/ holds my practice code, not part of the app)
 /scripts/
+
+.eslintrc.json
+.prettierrc

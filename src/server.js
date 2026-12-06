@@ -6,7 +6,7 @@ const express = require("express");
 const { DatabaseSync } = require("node:sqlite");
 const LRUCache = require("./lru"); // our own LRU cache (hash map + doubly linked list)
 const { hashCode } = require("./codes"); // sha256 -> base62 short code
-const { fixedWindow, tokenBucket } = require("rate-limiter"); // our own rate limiter package
+const { fixedWindow, tokenBucket, slidingWindowLog } = require("rate-limiter"); // our own rate limiter package
 
 // ======================================================================
 // 2. CONFIGURATION (every setting can be overridden with an environment variable)
@@ -54,13 +54,23 @@ const pendingClicks = new Map();
 // ======================================================================
 
 app.use(express.json()); // parses JSON request bodies into req.body
-const limiter =
-  RATE_LIMIT_MODE === "fixed"
-    ? fixedWindow({ max: RATE_LIMIT_MAX, windowMs: RATE_LIMIT_WINDOW_MS })
-    : tokenBucket({
-        capacity: RATE_LIMIT_MAX,
-        refillPerSecond: RATE_LIMIT_REFILL_PER_SEC,
-      });
+function makeLimter() {
+  if (RATE_LIMIT_MODE === "fixed") {
+    return fixedWindow({ max: RATE_LIMIT_MAX, windowMs: RATE_LIMIT_WINDOW_MS });
+  }
+  if (RATE_LIMIT_MODE == "sliding") {
+    return slidingWindowLog({
+      max: RATE_LIMIT_MAX,
+      windowMs: RATE_LIMIT_WINDOW_MS,
+    });
+  }
+  return tokenBucket({
+    capacity: RATE_LIMIT_MAX,
+    refillPerSecond: RATE_LIMIT_REFILL_PER_SEC,
+  });
+}
+
+const limiter = makeLimter();
 // Logging middleware: runs for every request. When the response finishes, prints method, url, status code and time taken (ms).
 // next() passes the request on to the next handler.
 app.use((req, res, next) => {
