@@ -292,6 +292,10 @@ app.post("/shorten", limiter, async (req, res) => {
   }
 });
 
+app.get("/health", (req, res) => {
+  res.json({ status: "ok", port: PORT });
+});
+
 // GET /:code: the redirect. 404 if unknown, 410 if expired (checked on every read, even cache hits),
 // otherwise counts the click in memory (pendingClicks) and redirects with 302 (302 so browsers do not cache it and every click reaches us).
 app.get("/:code", async (req, res) => {
