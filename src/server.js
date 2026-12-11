@@ -47,6 +47,9 @@ const RESERVED = ["shorten", "stats", "health"]; // words that must not be used 
 
 const app = express();
 const cache = new LRUCache(CACHE_SIZE);
+const sharedCache = process.env.SHARED_CACHE_URL
+  ? require("./sharedCache")
+  : null;
 
 // pendingClicks = the "tea master's hand tally": code -> clicks counted in memory but not yet written to the DB.
 const pendingClicks = new Map();
@@ -192,10 +195,25 @@ async function saveUrl(code, longUrl, expiresAt = null) {
   ).run(code, longUrl, Date.now(), expiresAt);
 }
 
+async function cacheGet(code) {
+  if (sharedCache) return sharedCache.get(code);
+  return cache.get(code);
+}
+
+async function cacheSet(code, entry) {
+  if (sharedCache) return sharedCache.set(code, entry, CACHE_TTL_MS);
+  cache.set(code, entry, CACHE_TTL_MS);
+}
+
+async function cacheDelete(code) {
+  if (sharedCache) return sharedCache.del(code);
+  cache.delete(code);
+}
+
 // findUrl: cache-aside lookup. 1) look in the LRU cache (hit -> return)  2) on a miss, read the DB, store { longUrl, expiresAt } in the cache.
 // Returns null when the code does not exist. The expiry check is done by the caller, because it must run on cache hits too.
 async function findUrl(code) {
-  const cached = cache.get(code);
+  const cached = await cacheGet(code);
   if (cached !== undefined) {
     console.log("cache hit", code);
     return cached;
@@ -206,7 +224,7 @@ async function findUrl(code) {
     .get(code);
   if (!row) return null;
   const entry = { longUrl: row.long_url, expiresAt: row.expires_at };
-  cache.set(code, entry, CACHE_TTL_MS);
+  await cacheSet(code, entry, CACHE_TTL_MS);
   return entry;
 }
 
@@ -344,21 +362,21 @@ app.get("/stats/:code", (req, res) => {
 // Order matters: DB first, then the cache. If we cleared the cache first, another request could refill it
 // from the still-existing row and the deleted link would keep working (stale cache).
 // pendingClicks is cleared too so the click buffer does not try to update a row that is gone.
-app.delete("/:code", (req, res) => {
+app.delete("/:code", async (req, res) => {
   const result = db
     .prepare("DELETE FROM urls WHERE code = ?")
     .run(req.params.code);
   if (result.changes === 0) {
     return res.status(404).json({ error: "Not found" });
   }
-  cache.delete(req.params.code);
+  await cacheDelete(req.params.code);
   pendingClicks.delete(req.params.code);
   return res.status(204).end();
 });
 
 // PUT /:code: changes where a link points. Body: { "url": "..." }. 400 if url is missing, 404 if the code is unknown.
 // DB first, then the cache. The cache is fixed according to CACHE_MODE (see section 2).
-app.put("/:code", (req, res) => {
+app.put("/:code", async (req, res) => {
   const { url } = req.body;
   if (!url) {
     return res.status(400).json({ error: "url is required" });
@@ -379,13 +397,13 @@ app.put("/:code", (req, res) => {
   // writethrough: put the NEW value in the cache now (the next read is a hit).
   // invalidate: just delete the old entry (the next read is a miss and refills it from the DB).
   if (CACHE_MODE === "writethrough") {
-    cache.set(
+    await cacheSet(
       req.params.code,
       { longUrl: url, expiresAt: row.expires_at },
       CACHE_TTL_MS,
     );
   } else {
-    cache.delete(req.params.code);
+    await cacheDelete(req.params.code);
   }
 
   return res.json({ ok: true });

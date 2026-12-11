@@ -28,7 +28,7 @@ app.get("/get/:key", (req, res) => {
   if (!item) {
     console.log("GET miss", key);
     return res.status(404).json({
-      eroor: "not found",
+      error: "not found",
     });
   }
   if (Date.now() > item.expiresAt) {
@@ -42,7 +42,7 @@ app.get("/get/:key", (req, res) => {
   return res.json({ value: item.value });
 });
 
-app.delete("del/:key", (req, res) => {
+app.delete("/del/:key", (req, res) => {
   store.delete(req.params.key);
   console.log("DEL", req.params.key);
   return res.status(204).end();
